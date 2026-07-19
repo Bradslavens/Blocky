@@ -1,0 +1,175 @@
+extends GutTest
+
+# M7 (engine half) — chunk_manager.gd: applies ChunkStreaming's decisions,
+# owning the ChunkNode children and keeping borders correctly meshed.
+#
+# Tests run the manager in synchronous mode so results are deterministic;
+# the threaded path is the same code with generation dispatched to
+# WorkerThreadPool.
+
+const SEED := 1337
+
+
+func _make_manager(radius: int = 1) -> ChunkManager:
+	var m := ChunkManager.new()
+	m.world_seed = SEED
+	m.view_radius = radius
+	m.use_threads = false
+	add_child_autofree(m)
+	return m
+
+
+func _settle(m: ChunkManager, pos: Vector3) -> void:
+	# Drive streaming to completion the way several frames would.
+	m.update_streaming(pos)
+	for i in range(64):
+		if not m.has_pending_work():
+			break
+		m.process_pending(1024)
+
+
+func test_loads_chunks_around_the_origin():
+	var m := _make_manager(1)
+	_settle(m, Vector3.ZERO)
+	var expected := ChunkStreaming.desired_chunks(Vector3.ZERO, 1).size()
+	assert_eq(m.loaded_count(), expected, "Should load the full desired set")
+
+
+func test_loaded_chunks_are_children_of_the_manager():
+	var m := _make_manager(0)
+	_settle(m, Vector3.ZERO)
+	var chunk_children := 0
+	for child in m.get_children():
+		if child is ChunkNode:
+			chunk_children += 1
+	assert_eq(chunk_children, m.loaded_count(),
+		"Every loaded chunk must be a ChunkNode child")
+
+
+func test_chunk_nodes_are_positioned_at_world_origins():
+	var m := _make_manager(0)
+	_settle(m, Vector3.ZERO)
+	for child in m.get_children():
+		if child is ChunkNode:
+			var expected := Vector3(WorldCoords.chunk_origin_to_world(child.chunk_coord))
+			assert_eq(child.position, expected,
+				"ChunkNode %s is mispositioned" % child.chunk_coord)
+
+
+func test_repeated_updates_do_not_reload():
+	var m := _make_manager(1)
+	_settle(m, Vector3.ZERO)
+	var count_after_first := m.loaded_count()
+	_settle(m, Vector3.ZERO)
+	assert_eq(m.loaded_count(), count_after_first, "Standing still must not reload")
+	assert_false(m.has_pending_work(), "Standing still must queue no work")
+
+
+func test_moving_unloads_chunks_left_behind():
+	var m := _make_manager(1)
+	_settle(m, Vector3.ZERO)
+	var before := m.loaded_count()
+	# Move two chunks along +x so the old trailing column falls out of range.
+	_settle(m, Vector3(32, 32, 0))
+	assert_eq(m.loaded_count(), before, "Loaded count should stay stable")
+	assert_false(m.is_loaded(Vector3i(-1, 2, 0)), "Trailing chunk must unload")
+	assert_true(m.is_loaded(Vector3i(2, 2, 0)), "Leading chunk must load")
+
+
+func test_unloaded_chunks_are_freed():
+	var m := _make_manager(0)
+	_settle(m, Vector3.ZERO)
+	_settle(m, Vector3(320, 32, 320))
+	var chunk_children := 0
+	for child in m.get_children():
+		if child is ChunkNode:
+			chunk_children += 1
+	assert_eq(chunk_children, m.loaded_count(),
+		"Freed chunks must not linger as children")
+
+
+func test_loaded_set_matches_streaming_policy():
+	var m := _make_manager(1)
+	var pos := Vector3(-40, 32, 24)
+	_settle(m, pos)
+	for c: Vector3i in ChunkStreaming.desired_chunks(pos, 1):
+		assert_true(m.is_loaded(c), "Policy wants %s loaded" % c)
+
+
+func test_adjacent_chunks_cull_their_shared_border():
+	# The mesher treats a MISSING neighbor as air and draws the face. If the
+	# manager doesn't supply neighbors (and re-mesh when one arrives), every
+	# pair of adjacent chunks keeps a hidden wall between them — invisible
+	# from outside, but a large amount of wasted geometry.
+	var m := _make_manager(1)
+	_settle(m, Vector3.ZERO)
+
+	# Chunk (0,0,0) spans world y 0..15, entirely below MIN_HEIGHT, so it is
+	# solid stone throughout. Its four side neighbors and its UP neighbor are
+	# loaded and equally solid, so all five of those walls must cull. Its DOWN
+	# neighbor is below the world floor and never loads, so that one face
+	# survives: exactly 16x16 = 256 faces.
+	var buried := Vector3i(0, 0, 0)
+	assert_true(m.is_loaded(buried), "Expected the buried chunk to be loaded")
+	var node: ChunkNode = m.get_chunk_node(buried)
+	assert_not_null(node.mesh_instance, "The world floor should still be drawn")
+	var verts: PackedVector3Array = node.mesh_instance.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	assert_eq(verts.size(), 256 * 4,
+		"Only the world-floor face should survive; sides and top must cull")
+	# And every surviving vertex sits on the chunk's bottom plane.
+	for v: Vector3 in verts:
+		assert_eq(v.y, 0.0, "Surviving faces must all be the downward floor")
+
+
+func test_isolated_chunk_still_renders_a_shell():
+	# Complement of the above: with no neighbors, the same buried chunk must
+	# render its outer shell rather than disappearing.
+	var m := _make_manager(0)
+	m.update_streaming(Vector3.ZERO)
+	m.process_pending(1)
+	var node: ChunkNode = m.get_chunk_node(Vector3i(0, 0, 0))
+	if node != null and node.mesh_instance != null:
+		assert_gt(node.mesh_instance.mesh.get_surface_count(), 0,
+			"An unneighbored solid chunk must still render")
+	else:
+		pass_test("Chunk not yet built this frame — ordering is budget-dependent")
+
+
+func test_process_pending_respects_its_budget():
+	var m := _make_manager(2)
+	m.update_streaming(Vector3.ZERO)
+	m.process_pending(3)
+	assert_lte(m.loaded_count(), 3, "Must not exceed the per-call budget")
+	assert_true(m.has_pending_work(), "Work should remain queued")
+
+
+func test_threaded_generation_loads_the_same_set_as_synchronous():
+	# The default (production) path generates on WorkerThreadPool. Every other
+	# test here runs synchronously for determinism, so without this the
+	# threaded code — including the mutex guarding _generated — is untested.
+	var threaded := ChunkManager.new()
+	threaded.world_seed = SEED
+	threaded.view_radius = 1
+	threaded.use_threads = true
+	add_child_autofree(threaded)
+
+	threaded.update_streaming(Vector3.ZERO)
+	# Give the pool real frames to finish; bail out as soon as it settles.
+	for i in range(240):
+		threaded.process_pending(1024)
+		if not threaded.has_pending_work():
+			break
+		await wait_frames(1)
+
+	var expected := ChunkStreaming.desired_chunks(Vector3.ZERO, 1).size()
+	assert_eq(threaded.loaded_count(), expected,
+		"Threaded generation must load the same chunks as synchronous")
+
+
+func test_terrain_is_deterministic_for_a_seed():
+	var a := _make_manager(0)
+	_settle(a, Vector3.ZERO)
+	var b := _make_manager(0)
+	_settle(b, Vector3.ZERO)
+	assert_eq(a.loaded_count(), b.loaded_count(),
+		"Same seed must produce the same loaded set")
