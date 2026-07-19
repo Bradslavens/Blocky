@@ -1,0 +1,138 @@
+class_name ChunkMesher
+extends RefCounted
+
+## Culled meshing: turns a ChunkData (+ optionally its 6 face-neighbors) into
+## a Godot surface array. Pure — no Node, no scene tree, no MeshInstance3D.
+## Turning the returned arrays into scene nodes / collision shapes is M6's
+## job, not this file's.
+##
+## CULLING RULE: a face is emitted only when the voxel it would be seen
+## through is NOT solid. WATER counts as not-solid (VoxelTypes.is_solid),
+## so a water-only chunk yields no faces, same as an empty chunk.
+##
+## BORDER SEMANTICS (deliberate choice — read before touching neighbors):
+## when a solid voxel sits on the chunk edge and `neighbors` has no entry
+## (or a null entry) for that direction, the neighbor is treated as AIR and
+## the face IS emitted. This means a chunk meshed alone (no neighbors known
+## yet, e.g. while its neighbors haven't finished generating/loading) always
+## renders as a closed, gap-free shell instead of leaking the chunk's guts
+## through unresolved seams. Once a real neighbor chunk is supplied for a
+## direction, its actual voxel data is consulted and shared solid faces are
+## culled as normal.
+##
+## VERTEX SHARING: each visible face gets its own 4 fresh vertices (not
+## shared with adjacent faces), so normals and vertex colors can be constant
+## per-face ("flat shaded", no texturing in the MVP). A single interior block
+## therefore produces 24 vertices / 36 indices for its 6 faces, not 8/36.
+##
+## WINDING: vertices for each face are emitted so that (v1-v0) x (v2-v0)
+## equals the face's outward normal — i.e. counter-clockwise winding when
+## viewed from outside the block, which is what Godot's default backface
+## culling expects. See test_chunk_mesher.gd's winding test for the exact
+## check.
+
+const _SIZE := WorldCoords.CHUNK_SIZE
+
+
+## One entry per cube face: `dir` is the outward-facing direction (matches a
+## key in the `neighbors` dictionary passed to build_surface_arrays/
+## is_face_visible); `origin` is the corner of the unit voxel cube the face's
+## quad starts at; `u`/`v` are the two edge vectors of the quad such that
+## u x v == dir (this is what makes the winding come out outward-facing).
+## A function (not a const) because Vector3i.RIGHT/.LEFT/etc are engine
+## constants, not GDScript compile-time constant expressions.
+static func _face_specs() -> Array:
+	return [
+		{"dir": Vector3i.RIGHT, "origin": Vector3i(1, 0, 0), "u": Vector3i(0, 1, 0), "v": Vector3i(0, 0, 1)},
+		{"dir": Vector3i.LEFT, "origin": Vector3i(0, 0, 0), "u": Vector3i(0, 0, 1), "v": Vector3i(0, 1, 0)},
+		{"dir": Vector3i.UP, "origin": Vector3i(0, 1, 0), "u": Vector3i(0, 0, 1), "v": Vector3i(1, 0, 0)},
+		{"dir": Vector3i.DOWN, "origin": Vector3i(0, 0, 0), "u": Vector3i(1, 0, 0), "v": Vector3i(0, 0, 1)},
+		{"dir": Vector3i.BACK, "origin": Vector3i(0, 0, 1), "u": Vector3i(1, 0, 0), "v": Vector3i(0, 1, 0)},
+		{"dir": Vector3i.FORWARD, "origin": Vector3i(0, 0, 0), "u": Vector3i(0, 1, 0), "v": Vector3i(1, 0, 0)},
+	]
+
+
+## True if the face of the (assumed-solid) voxel at local_pos facing
+## `direction` should be drawn, i.e. the voxel one step past it in that
+## direction is not solid. Resolves across chunk borders using `neighbors`
+## (direction -> ChunkData); a missing/null neighbor for that direction is
+## treated as AIR (see file header BORDER SEMANTICS) so the face is emitted.
+static func is_face_visible(
+	chunk: ChunkData, neighbors: Dictionary, local_pos: Vector3i, direction: Vector3i
+) -> bool:
+	var neighbor_pos := local_pos + direction
+	if WorldCoords.is_in_bounds(neighbor_pos):
+		return not chunk.is_solid(neighbor_pos)
+
+	var neighbor_chunk: ChunkData = neighbors.get(direction)
+	if neighbor_chunk == null:
+		return true  # no neighbor loaded -> treat as AIR -> emit the face
+
+	# neighbor_pos overflowed exactly one axis (direction is axis-aligned and
+	# local_pos was in-bounds), so wrapping it back into [0, SIZE-1] lands on
+	# the correct voxel in the neighbor chunk.
+	var wrapped := WorldCoords.world_to_local(neighbor_pos)
+	return not neighbor_chunk.is_solid(wrapped)
+
+
+## Build a culled-mesh surface array for `chunk`. `neighbors` maps a face
+## direction (Vector3i, e.g. Vector3i.LEFT) to the adjacent ChunkData in that
+## direction, or may omit/null a direction if that neighbor isn't loaded.
+## Returns an Array sized Mesh.ARRAY_MAX with ARRAY_VERTEX / ARRAY_NORMAL /
+## ARRAY_COLOR / ARRAY_INDEX populated, or an empty Array ([]) if the chunk
+## produces no geometry (e.g. empty or water-only).
+static func build_surface_arrays(chunk: ChunkData, neighbors: Dictionary) -> Array:
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var indices := PackedInt32Array()
+	var face_specs := _face_specs()
+
+	for x in range(_SIZE):
+		for y in range(_SIZE):
+			for z in range(_SIZE):
+				var local_pos := Vector3i(x, y, z)
+				var block_id := chunk.get_block(local_pos)
+				if not VoxelTypes.is_solid(block_id):
+					continue
+				var block_color := VoxelTypes.color(block_id)
+
+				for face: Dictionary in face_specs:
+					var direction: Vector3i = face["dir"]
+					if not is_face_visible(chunk, neighbors, local_pos, direction):
+						continue
+
+					var origin: Vector3i = local_pos + (face["origin"] as Vector3i)
+					var u: Vector3i = face["u"]
+					var v: Vector3i = face["v"]
+					var v0 := Vector3(origin)
+					var v1 := Vector3(origin + u)
+					var v2 := Vector3(origin + u + v)
+					var v3 := Vector3(origin + v)
+					var normal := Vector3(direction)
+
+					var base_index := vertices.size()
+					vertices.append(v0)
+					vertices.append(v1)
+					vertices.append(v2)
+					vertices.append(v3)
+					for _i in range(4):
+						normals.append(normal)
+						colors.append(block_color)
+					indices.append(base_index)
+					indices.append(base_index + 1)
+					indices.append(base_index + 2)
+					indices.append(base_index)
+					indices.append(base_index + 2)
+					indices.append(base_index + 3)
+
+	if vertices.is_empty():
+		return []
+
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = indices
+	return arrays
