@@ -104,4 +104,9 @@ func _get_material() -> StandardMaterial3D:
 	if _material == null:
 		_material = StandardMaterial3D.new()
 		_material.vertex_color_use_as_albedo = true
+		# VoxelTypes' palette is authored in sRGB (the values you'd type into
+		# a color picker). Godot treats vertex colors as LINEAR unless told
+		# otherwise, which renders every block far too bright — sand came out
+		# pure white and the biomes stopped being distinguishable.
+		_material.vertex_color_is_srgb = true
 	return _material

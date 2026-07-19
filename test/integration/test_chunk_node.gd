@@ -105,6 +105,11 @@ func test_material_shows_vertex_colors():
 	assert_not_null(mat, "Expected a material override")
 	assert_true(mat.vertex_color_use_as_albedo,
 		"Material must use vertex colors as albedo")
+	# The VoxelTypes palette is authored in sRGB. Godot assumes vertex colors
+	# are linear unless told otherwise, which washes every block out to near
+	# white and makes the biomes indistinguishable.
+	assert_true(mat.vertex_color_is_srgb,
+		"Vertex colors are authored in sRGB and must be flagged as such")
 
 
 func test_rebuild_replaces_previous_geometry():

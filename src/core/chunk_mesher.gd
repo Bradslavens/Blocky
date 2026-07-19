@@ -25,11 +25,17 @@ extends RefCounted
 ## per-face ("flat shaded", no texturing in the MVP). A single interior block
 ## therefore produces 24 vertices / 36 indices for its 6 faces, not 8/36.
 ##
-## WINDING: vertices for each face are emitted so that (v1-v0) x (v2-v0)
-## equals the face's outward normal — i.e. counter-clockwise winding when
-## viewed from outside the block, which is what Godot's default backface
-## culling expects. See test_chunk_mesher.gd's winding test for the exact
-## check.
+## WINDING: Godot treats CLOCKWISE-wound triangles as front-facing. Each
+## face's quad corners are laid out counter-clockwise (v0..v3, from u x v ==
+## outward normal), so the two triangles are emitted in reversed index order
+## to flip them clockwise as seen from outside.
+##
+## This is worth stating loudly because getting it backwards is not a subtle
+## visual artifact: every face becomes backfacing, so terrain renders
+## invisible/see-through, AND ConcavePolygonShape3D — which collides on its
+## front side only — stops catching the player, who falls through the world.
+## Both happened. A test that only checks the winding is self-consistent with
+## the stored normal will NOT catch it; see test_chunk_mesher.gd.
 
 const _SIZE := WorldCoords.CHUNK_SIZE
 
@@ -119,12 +125,15 @@ static func build_surface_arrays(chunk: ChunkData, neighbors: Dictionary) -> Arr
 					for _i in range(4):
 						normals.append(normal)
 						colors.append(block_color)
+					# Reversed order (0,2,1 / 0,3,2) so the quad winds CLOCKWISE
+					# viewed from outside, which is what Godot treats as
+					# front-facing. See the WINDING note in the file header.
 					indices.append(base_index)
+					indices.append(base_index + 2)
 					indices.append(base_index + 1)
-					indices.append(base_index + 2)
 					indices.append(base_index)
-					indices.append(base_index + 2)
 					indices.append(base_index + 3)
+					indices.append(base_index + 2)
 
 	if vertices.is_empty():
 		return []

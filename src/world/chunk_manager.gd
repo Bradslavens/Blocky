@@ -33,7 +33,11 @@ var _generated: Dictionary = {}      # Vector3i -> ChunkData, ready to build
 var _pending_load: Array[Vector3i] = []
 var _pending_generation: Dictionary = {}  # Vector3i -> true, in flight
 var _dirty: Dictionary = {}          # Vector3i -> true, needs a re-mesh
-var _last_center: Vector3i = Vector3i(2147483647, 0, 0)  # force first update
+## Sentinel that can't be a real chunk coordinate, so the first
+## update_streaming() always runs. _invalidate_center() restores it.
+const _NO_CENTER := Vector3i(2147483647, 2147483647, 2147483647)
+
+var _last_center: Vector3i = _NO_CENTER
 
 ## Guards _generated and _pending_generation, which worker threads write and
 ## the main thread reads. GDScript Dictionaries are not thread-safe; without
@@ -97,6 +101,38 @@ func process_pending(budget: int) -> void:
 		if _nodes.has(coord):
 			_nodes[coord].build(_chunk_data_for(coord), _neighbors_of(coord))
 	_dirty.clear()
+
+
+## Load everything around world_pos right now, on the calling thread, before
+## returning. Used at startup: the threaded path builds nothing on the frame
+## it's queued, so without a blocking pre-load the player spawns into empty
+## space and falls through the world while the first chunks generate.
+## Blocking is correct here — there is nothing to play until there's ground.
+## `radius` is deliberately much smaller than view_radius: the player only
+## needs ground beneath them to not fall, and generating the full view radius
+## synchronously means hundreds of chunks before the window even appears. The
+## rest streams in threaded over the following frames.
+func preload_blocking(world_pos: Vector3, radius: int = 1) -> void:
+	var was_threaded := use_threads
+	var was_radius := view_radius
+	use_threads = false
+	view_radius = mini(radius, was_radius)
+	update_streaming(world_pos)
+	while has_pending_work():
+		process_pending(1024)
+	use_threads = was_threaded
+	view_radius = was_radius
+	# update_streaming() early-outs while the viewer stays in the same chunk.
+	# The preload just ran at a reduced radius, so without invalidating this
+	# the world would stay frozen at that small radius until the player
+	# happened to walk into a different chunk.
+	_invalidate_center()
+
+
+## Force the next update_streaming() to recompute even if the viewer hasn't
+## moved between chunks.
+func _invalidate_center() -> void:
+	_last_center = _NO_CENTER
 
 
 func loaded_count() -> int:

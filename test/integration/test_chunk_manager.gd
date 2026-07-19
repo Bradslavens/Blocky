@@ -166,6 +166,31 @@ func test_threaded_generation_loads_the_same_set_as_synchronous():
 		"Threaded generation must load the same chunks as synchronous")
 
 
+func test_preload_blocking_loads_ground_immediately():
+	var m := _make_manager(4)
+	m.preload_blocking(Vector3.ZERO, 1)
+	assert_gt(m.loaded_count(), 0, "Preload must produce ground before returning")
+	# Far cheaper than the full view radius: 3x3 columns, not 9x9.
+	assert_lt(m.loaded_count(), ChunkStreaming.desired_chunks(Vector3.ZERO, 4).size(),
+		"Preload must not synchronously build the whole view radius")
+
+
+func test_streaming_expands_to_full_radius_after_preload():
+	# preload_blocking runs at a reduced radius. If it leaves the manager
+	# thinking it's already up to date at that center, the world stays frozen
+	# at the small radius until the player walks into a different chunk.
+	var m := _make_manager(2)
+	m.preload_blocking(Vector3.ZERO, 1)
+	var after_preload := m.loaded_count()
+
+	# Same position — the viewer has not moved between chunks.
+	_settle(m, Vector3.ZERO)
+	assert_gt(m.loaded_count(), after_preload,
+		"Streaming must expand to the full view radius without the player moving")
+	assert_eq(m.loaded_count(), ChunkStreaming.desired_chunks(Vector3.ZERO, 2).size(),
+		"Should reach exactly the full desired set")
+
+
 func test_terrain_is_deterministic_for_a_seed():
 	var a := _make_manager(0)
 	_settle(a, Vector3.ZERO)

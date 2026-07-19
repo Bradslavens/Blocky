@@ -19,6 +19,20 @@ func _index_count_ok(arrays: Array) -> void:
 		assert_between(idx, 0, vertices.size() - 1, "Index out of range of vertex array")
 
 
+## Assert every triangle is front-facing as GODOT defines it.
+##
+## Godot uses CLOCKWISE winding for front faces. Viewed from outside the
+## block — i.e. from the direction the stored normal points — a front-facing
+## triangle therefore winds clockwise, which means (p1-p0) x (p2-p0) points
+## AWAY from the viewer, opposite the stored normal.
+##
+## Getting this backwards is not a cosmetic bug: backface culling makes every
+## surface invisible (you see straight through terrain into its interior) and
+## ConcavePolygonShape3D, which collides only on its front side, lets the
+## player fall through the world. Both of those actually happened before this
+## assertion was corrected — the original version only checked that the
+## winding was self-consistent with the stored normal, which an entirely
+## inverted mesh satisfies just fine.
 func _assert_triangles_wind_outward(arrays: Array, label: String) -> void:
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
@@ -34,8 +48,9 @@ func _assert_triangles_wind_outward(arrays: Array, label: String) -> void:
 		var geometric_normal := (p1 - p0).cross(p2 - p0).normalized()
 		var stored_normal := normals[i0]
 		assert_true(
-			geometric_normal.is_equal_approx(stored_normal),
-			"%s: triangle %d winds inward (geometric normal %s vs stored normal %s)"
+			geometric_normal.is_equal_approx(-stored_normal),
+			("%s: triangle %d is not front-facing under Godot's clockwise "
+				+ "winding (geometric normal %s, stored normal %s)")
 				% [label, t, geometric_normal, stored_normal]
 		)
 
