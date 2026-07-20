@@ -94,3 +94,54 @@ func test_yaw_is_unbounded():
 	for i in range(50):
 		r.apply_look(Vector2(100, 0))
 	assert_true(is_finite(r.rotation.y), "Yaw must stay finite")
+
+
+func test_analog_look_updates_yaw():
+	var r := _rig()
+	var start_yaw := r.rotation.y
+	r.apply_analog_look(Vector2(1, 0), 1.0 / 60.0)
+	assert_ne(r.rotation.y, start_yaw, "Right stick must change yaw")
+
+
+func test_analog_look_pitches_the_arm_not_the_rig():
+	var r := _rig()
+	r.apply_analog_look(Vector2(0, 1), 1.0 / 60.0)
+	assert_almost_eq(r.rotation.x, 0.0, EPS, "Rig must stay level")
+	assert_ne(r.spring_arm.rotation.x, 0.0, "Arm must carry the pitch")
+
+
+func test_analog_look_pitch_is_clamped():
+	var r := _rig()
+	for i in range(1000):
+		r.apply_analog_look(Vector2(0, 1), 1.0 / 60.0)
+	assert_gte(r.spring_arm.rotation.x, CameraRig.MIN_PITCH - EPS,
+		"Held stick must not exceed the pitch limit")
+	assert_lte(r.spring_arm.rotation.x, CameraRig.MAX_PITCH + EPS,
+		"Held stick must not exceed the pitch limit")
+
+
+func test_analog_look_scales_with_delta():
+	# Stick look is rate-based (radians/second), unlike mouse deltas — the same
+	# deflection over twice the time must turn twice as far.
+	var a := _rig()
+	var b := _rig()
+	a.apply_analog_look(Vector2(1, 0), 0.01)
+	b.apply_analog_look(Vector2(1, 0), 0.02)
+	assert_almost_eq(b.rotation.y, a.rotation.y * 2.0, EPS,
+		"Analog look must scale linearly with delta")
+
+
+func test_analog_look_zero_stick_does_nothing():
+	var r := _rig()
+	r.apply_analog_look(Vector2.ZERO, 1.0 / 60.0)
+	assert_almost_eq(r.rotation.y, 0.0, EPS, "Neutral stick must not turn")
+	assert_almost_eq(r.spring_arm.rotation.x, 0.0, EPS, "Neutral stick must not pitch")
+
+
+func test_rig_opts_out_of_physics_interpolation():
+	# The project interpolates physics transforms so the player's tick-rate
+	# motion renders smoothly, but look rotation is applied per-frame — if the
+	# rig were interpolated too, aiming would lag a tick behind the input.
+	var r := _rig()
+	assert_eq(r.physics_interpolation_mode, Node.PHYSICS_INTERPOLATION_MODE_OFF,
+		"Rig must opt out so per-frame look stays immediate")

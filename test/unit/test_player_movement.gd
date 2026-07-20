@@ -100,3 +100,65 @@ func test_apply_gravity_preserves_horizontal_velocity():
 
 func test_jump_velocity_is_upward():
 	assert_gt(PlayerMovement.JUMP_VELOCITY, 0.0, "Jump must launch upward")
+
+
+func test_step_horizontal_velocity_does_not_snap_to_full_speed():
+	# The jerk fix: one frame of input must not instantly reach top speed.
+	var v := PlayerMovement.step_horizontal_velocity(
+		Vector3.ZERO, Vector3(0, 0, -1), 1.0 / 60.0
+	)
+	var speed := Vector2(v.x, v.z).length()
+	assert_gt(speed, 0.0, "Input must start moving the player")
+	assert_lt(speed, PlayerMovement.SPEED, "One frame must not reach full speed")
+
+
+func test_step_horizontal_velocity_converges_to_full_speed():
+	var v := Vector3.ZERO
+	for i in range(120):
+		v = PlayerMovement.step_horizontal_velocity(v, Vector3(0, 0, -1), 1.0 / 60.0)
+	assert_almost_eq(Vector2(v.x, v.z).length(), PlayerMovement.SPEED, EPS,
+		"Sustained input must reach exactly top speed")
+
+
+func test_step_horizontal_velocity_decelerates_to_rest_without_overshoot():
+	var v := Vector3(PlayerMovement.SPEED, 0, 0)
+	var previous_speed := PlayerMovement.SPEED
+	for i in range(120):
+		v = PlayerMovement.step_horizontal_velocity(v, Vector3.ZERO, 1.0 / 60.0)
+		var speed := Vector2(v.x, v.z).length()
+		assert_lte(speed, previous_speed + EPS, "Deceleration must not overshoot")
+		previous_speed = speed
+	_assert_vec_eq(v, Vector3.ZERO, "Releasing input must come to a full stop")
+
+
+func test_step_horizontal_velocity_release_does_not_stop_instantly():
+	var v := PlayerMovement.step_horizontal_velocity(
+		Vector3(PlayerMovement.SPEED, 0, 0), Vector3.ZERO, 1.0 / 60.0
+	)
+	assert_gt(Vector2(v.x, v.z).length(), 0.0,
+		"One frame after release must still be moving")
+
+
+func test_step_horizontal_velocity_preserves_vertical_velocity():
+	var v := PlayerMovement.step_horizontal_velocity(
+		Vector3(0, -7.5, 0), Vector3(1, 0, 0), 1.0 / 60.0
+	)
+	assert_almost_eq(v.y, -7.5, EPS, "Horizontal stepping must not touch y")
+
+
+func test_step_horizontal_velocity_large_delta_lands_exactly_on_target():
+	# move_toward semantics: a huge step clamps at the target, never past it.
+	var v := PlayerMovement.step_horizontal_velocity(
+		Vector3.ZERO, Vector3(0, 0, -1), 10.0
+	)
+	_assert_vec_eq(v, Vector3(0, 0, -PlayerMovement.SPEED),
+		"A large delta must clamp at the target velocity")
+
+
+func test_step_horizontal_velocity_scales_target_by_input_magnitude():
+	# Analog: a half-deflected stick must converge to half speed.
+	var v := Vector3.ZERO
+	for i in range(120):
+		v = PlayerMovement.step_horizontal_velocity(v, Vector3(0, 0, -0.5), 1.0 / 60.0)
+	assert_almost_eq(Vector2(v.x, v.z).length(), PlayerMovement.SPEED * 0.5, EPS,
+		"Half deflection must settle at half speed")

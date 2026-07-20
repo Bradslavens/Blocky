@@ -20,6 +20,10 @@ const DEFAULT_ARM_LENGTH := 6.0
 
 @export var mouse_sensitivity: float = 0.003
 
+## Right-stick look rate at full deflection, radians per second. Stick look is
+## rate-based where mouse look is delta-based, so this scales by frame time.
+@export var controller_look_speed: float = 2.5
+
 var spring_arm: SpringArm3D = null
 var camera: Camera3D = null
 
@@ -38,6 +42,12 @@ func _init() -> void:
 func _build_if_needed() -> void:
 	if spring_arm != null:
 		return
+	# The project interpolates physics transforms (smooths the player's
+	# tick-rate motion), but look rotation is applied per-frame here — if this
+	# subtree were interpolated too, aiming would lag a tick behind the input.
+	# Opting out keeps rotation immediate while the rig still inherits the
+	# player's interpolated position.
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	spring_arm = SpringArm3D.new()
 	spring_arm.spring_length = DEFAULT_ARM_LENGTH
 	# Layer 1 is where chunk collision lives, so the arm pulls in rather than
@@ -58,6 +68,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		apply_look(event.relative)
 
 
+func _process(delta: float) -> void:
+	# Controller look is polled rather than event-driven: a held stick emits no
+	# further events, but should keep turning every frame.
+	var stick := Input.get_vector("look_left", "look_right", "look_up", "look_down")
+	if stick != Vector2.ZERO:
+		apply_analog_look(stick, delta)
+
+
 ## Apply a mouse motion delta to the rig: horizontal turns the whole rig
 ## (yaw), vertical pitches only the arm, clamped.
 func apply_look(relative: Vector2) -> void:
@@ -65,6 +83,15 @@ func apply_look(relative: Vector2) -> void:
 	spring_arm.rotation.x = clamp_pitch(
 		spring_arm.rotation.x - relative.y * mouse_sensitivity
 	)
+
+
+## Apply one frame of right-stick look: same yaw/pitch split as apply_look,
+## but rate-based — a full deflection turns controller_look_speed radians per
+## second, so the result is framerate-independent.
+func apply_analog_look(stick: Vector2, delta: float) -> void:
+	var step := controller_look_speed * delta
+	rotation.y -= stick.x * step
+	spring_arm.rotation.x = clamp_pitch(spring_arm.rotation.x - stick.y * step)
 
 
 ## Clamp a pitch angle (radians) into the rig's allowed range.

@@ -291,3 +291,20 @@ func test_vertex_positions_are_within_bounds_and_on_integer_boundaries():
 		assert_true(is_equal_approx(p.x, round(p.x)), "Vertex x not on an integer boundary: %s" % p)
 		assert_true(is_equal_approx(p.y, round(p.y)), "Vertex y not on an integer boundary: %s" % p)
 		assert_true(is_equal_approx(p.z, round(p.z)), "Vertex z not on an integer boundary: %s" % p)
+
+
+# --- 11. Triangle soup for collision (moved here from ChunkNode so it can ---
+# --- run on worker threads alongside the rest of the meshing)             ---
+
+func test_to_triangle_soup_expands_indices_into_whole_triangles():
+	var arrays := ChunkMesher.build_surface_arrays(
+		_make_solid_chunk(Vector3i(8, 8, 8), VoxelTypes.STONE), {}
+	)
+	var soup := ChunkMesher.to_triangle_soup(arrays)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	assert_eq(soup.size(), indices.size(), "One soup vertex per render index")
+	assert_eq(soup.size() % 3, 0, "Soup must be whole triangles")
+	for i in range(indices.size()):
+		assert_eq(soup[i], vertices[indices[i]],
+			"Soup vertex %d must match the indexed render vertex" % i)

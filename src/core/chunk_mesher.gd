@@ -145,3 +145,18 @@ static func build_surface_arrays(chunk: ChunkData, neighbors: Dictionary) -> Arr
 	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_INDEX] = indices
 	return arrays
+
+
+## ConcavePolygonShape3D takes a de-indexed triangle soup (3 vertices per
+## triangle) rather than the indexed arrays the renderer uses. Expanding from
+## the same vertex/index data the mesh was built from is what guarantees
+## collision matches what you can see. Lives here (pure) rather than in
+## ChunkNode so it can run on worker threads with the rest of the meshing.
+static func to_triangle_soup(arrays: Array) -> PackedVector3Array:
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var faces := PackedVector3Array()
+	faces.resize(indices.size())
+	for i in range(indices.size()):
+		faces[i] = vertices[indices[i]]
+	return faces

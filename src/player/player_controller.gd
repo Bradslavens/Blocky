@@ -19,9 +19,7 @@ func _physics_process(delta: float) -> void:
 	)
 
 	var direction := PlayerMovement.movement_direction(input, basis)
-	velocity.x = direction.x * PlayerMovement.SPEED
-	velocity.z = direction.z * PlayerMovement.SPEED
-
+	velocity = PlayerMovement.step_horizontal_velocity(velocity, direction, delta)
 	velocity = PlayerMovement.apply_gravity(velocity, delta, is_on_floor())
 	if Input.is_action_just_pressed("jump") and is_on_floor():
 		velocity.y = PlayerMovement.JUMP_VELOCITY

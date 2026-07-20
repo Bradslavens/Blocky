@@ -136,6 +136,15 @@ func test_rebuild_to_empty_clears_geometry():
 	assert_null(node.collision_shape, "Rebuilding to air must clear collision")
 
 
+func test_material_is_shared_between_chunk_nodes():
+	# Hundreds of chunks are loaded at once; each carrying its own
+	# StandardMaterial3D wastes memory and defeats render state sorting.
+	var a := _build(_make_chunk_with_one_block())
+	var b := _build(_make_chunk_with_one_block())
+	assert_eq(a.mesh_instance.material_override, b.mesh_instance.material_override,
+		"All chunks must share one material instance")
+
+
 func test_positions_itself_at_chunk_world_origin():
 	var node := ChunkNode.new()
 	add_child_autofree(node)

@@ -26,16 +26,34 @@ var mesh_instance: MeshInstance3D = null
 var static_body: StaticBody3D = null
 var collision_shape: CollisionShape3D = null
 
-var _material: StandardMaterial3D = null
+## Face directions (Vector3i) whose neighbor DATA was available when this
+## node's current mesh was computed. The manager uses it to decide whether a
+## re-mesh is actually needed when a neighbor loads or unloads, instead of
+## re-meshing every border chunk repeatedly.
+var consulted_dirs: Array = []
+
+static var _material: StandardMaterial3D = null
 
 
-## Build (or rebuild) this chunk's geometry from voxel data.
-## `neighbors` maps a face direction to the adjacent ChunkData, and is passed
-## straight through to the mesher for border face culling.
+## Build (or rebuild) this chunk's geometry from voxel data, meshing on the
+## calling thread. `neighbors` maps a face direction to the adjacent
+## ChunkData, and is passed straight through to the mesher for border face
+## culling. Streaming uses apply_mesh_arrays with worker-thread payloads
+## instead; this stays as the direct path for standalone use and tests.
 func build(chunk: ChunkData, neighbors: Dictionary) -> void:
+	var arrays := ChunkMesher.build_surface_arrays(chunk, neighbors)
+	var soup := PackedVector3Array()
+	if not arrays.is_empty():
+		soup = ChunkMesher.to_triangle_soup(arrays)
+	consulted_dirs = neighbors.keys()
+	apply_mesh_arrays(arrays, soup)
+
+
+## Apply pre-computed mesher output (typically produced on a worker thread —
+## this is the cheap main-thread half: node/mesh/shape assembly only).
+func apply_mesh_arrays(arrays: Array, soup: PackedVector3Array) -> void:
 	position = Vector3(WorldCoords.chunk_origin_to_world(chunk_coord))
 
-	var arrays := ChunkMesher.build_surface_arrays(chunk, neighbors)
 	# Rebuilds happen when a neighbor finishes loading and border faces need
 	# re-culling. Clear first so stale geometry can't accumulate or z-fight.
 	_clear()
@@ -43,7 +61,7 @@ func build(chunk: ChunkData, neighbors: Dictionary) -> void:
 		return
 
 	_build_mesh(arrays)
-	_build_collision(arrays)
+	_build_collision(soup)
 
 
 ## Free any existing geometry, returning the node to its empty state.
@@ -71,9 +89,9 @@ func _build_mesh(arrays: Array) -> void:
 	add_child(mesh_instance)
 
 
-func _build_collision(arrays: Array) -> void:
+func _build_collision(soup: PackedVector3Array) -> void:
 	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(_to_triangle_soup(arrays))
+	shape.set_faces(soup)
 
 	collision_shape = CollisionShape3D.new()
 	collision_shape.shape = shape
@@ -83,24 +101,10 @@ func _build_collision(arrays: Array) -> void:
 	add_child(static_body)
 
 
-## ConcavePolygonShape3D takes a de-indexed triangle soup (3 vertices per
-## triangle) rather than the indexed arrays the renderer uses. Expanding from
-## the same vertex/index data the mesh was built from is what guarantees
-## collision matches what you can see.
-func _to_triangle_soup(arrays: Array) -> PackedVector3Array:
-	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-	var faces := PackedVector3Array()
-	faces.resize(indices.size())
-	for i in range(indices.size()):
-		faces[i] = vertices[indices[i]]
-	return faces
-
-
 ## Shared across every chunk — one material instance instead of thousands.
 ## vertex_color_use_as_albedo is what makes the mesher's baked per-block
 ## colors actually show; without it the whole world renders flat white.
-func _get_material() -> StandardMaterial3D:
+static func _get_material() -> StandardMaterial3D:
 	if _material == null:
 		_material = StandardMaterial3D.new()
 		_material.vertex_color_use_as_albedo = true
