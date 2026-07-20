@@ -23,6 +23,9 @@ exports/
 *.swp
 *~
 
+# Claude Code machine-local settings (permissions granted on this machine)
+.claude/settings.local.json
+
 # OS cruft
 .DS_Store
 Thumbs.db
