@@ -34,6 +34,12 @@ func test_enemy_joins_the_enemies_group():
 		"Enemies must be findable as a group for attack resolution")
 
 
+func test_enemy_collides_with_terrain_but_not_the_player():
+	var e := _enemy()
+	assert_eq(e.collision_layer, 4, "Enemies live on layer 3 (bit value 4), off the player's layer")
+	assert_eq(e.collision_mask, 1, "Enemies mask only terrain, so they never shove the player or peers")
+
+
 func test_enemy_has_a_collision_shape():
 	var e := _enemy()
 	assert_not_null(e.collision_shape, "Expected a CollisionShape3D child")

@@ -225,6 +225,12 @@ func loaded_count() -> int:
 	return _nodes.size()
 
 
+## Coordinates of every currently loaded chunk. The enemy manager (M18) feeds
+## this to EnemySpawning so spawns piggyback on the already-streamed world.
+func loaded_chunk_coords() -> Array:
+	return _nodes.keys()
+
+
 func is_loaded(coord: Vector3i) -> bool:
 	return _nodes.has(coord)
 

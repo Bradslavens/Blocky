@@ -41,6 +41,13 @@ func test_controller_is_a_character_body():
 	assert_is(p, CharacterBody3D, "Player must be a CharacterBody3D")
 
 
+func test_player_owns_its_own_collision_layer():
+	var p := PlayerController.new()
+	add_child_autofree(p)
+	assert_eq(p.collision_layer, 2, "Player sits on layer 2 so enemies can't block or catch on it")
+	assert_eq(p.collision_mask, 1, "Player still collides with terrain (layer 1)")
+
+
 func test_controller_survives_a_physics_step_without_a_camera():
 	# camera_pivot is assigned in main.tscn; the controller must not crash if
 	# it's unset (it falls back to its own basis).

@@ -24,12 +24,16 @@ var chunk_manager: ChunkManager = null
 var player: PlayerController = null
 var camera_rig: CameraRig = null
 var player_combat: PlayerCombat = null
+var enemy_manager: EnemyManager = null
+var hud: Hud = null
 
 
 func _ready() -> void:
 	_build_world()
 	_build_player()
 	_build_environment()
+	_build_enemies()
+	_build_hud()
 
 	# Load the chunks around the spawn point before the player starts falling,
 	# so they land on terrain instead of dropping through a hole. This one has
@@ -98,6 +102,28 @@ func _build_player() -> void:
 	player_combat.aim_pivot = camera_rig
 	player_combat.spawn_point = spawn_position()
 	player.add_child(player_combat)
+
+
+## Enemies: the manager spawns/despawns biome-appropriate enemies around the
+## player as chunks stream, wires each one's attack back into the player's
+## combat, and points it at the player. Depends on the player and its combat,
+## so it is built after _build_player().
+func _build_enemies() -> void:
+	enemy_manager = EnemyManager.new()
+	enemy_manager.world_seed = world_seed
+	enemy_manager.player = player
+	enemy_manager.chunk_manager = chunk_manager
+	enemy_manager.player_combat = player_combat
+	add_child(enemy_manager)
+
+
+## HUD: the player's health bar plus the floating bars over damaged enemies.
+## Reads the player's combat and listens to the enemy manager for new enemies.
+func _build_hud() -> void:
+	hud = Hud.new()
+	hud.player_combat = player_combat
+	hud.enemy_manager = enemy_manager
+	add_child(hud)
 
 
 ## Where the player starts: above the terrain surface at the spawn column,

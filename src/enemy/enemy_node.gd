@@ -107,6 +107,13 @@ func configure(type: int, rng_seed: int, home: Vector3) -> void:
 	brain.deaggro_radius = profile["deaggro_radius"]
 	brain.attack_pause = profile["attack_pause"]
 
+	# Collision layers (1 = terrain, 2 = player, 3 = enemies). Enemies mask only
+	# terrain, so they stand and walk on the ground but pass through the player
+	# and one another: combat is resolved by the attack system, not physics
+	# shoving, so a swarm can never pin the player in place.
+	collision_layer = 4   # layer 3
+	collision_mask = 1    # terrain only
+
 	_build_body(profile)
 
 
