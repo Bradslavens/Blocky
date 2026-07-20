@@ -23,6 +23,7 @@ const SPAWN_CLEARANCE := 3.0
 var chunk_manager: ChunkManager = null
 var player: PlayerController = null
 var camera_rig: CameraRig = null
+var player_combat: PlayerCombat = null
 
 
 func _ready() -> void:
@@ -86,6 +87,17 @@ func _build_player() -> void:
 	camera_rig.position = Vector3(0, 1.6, 0)
 	player.add_child(camera_rig)
 	player.camera_pivot = camera_rig
+
+	# Combat rides on the player: it swings where the camera looks, blinks the
+	# body mesh during i-frames, and respawns at the spawn point. The enemy
+	# manager (M18) connects each spawned enemy's `attacked` signal to
+	# player_combat.receive_attack and sets the enemy's target to the player.
+	player_combat = PlayerCombat.new()
+	player_combat.player = player
+	player_combat.body_mesh = body
+	player_combat.aim_pivot = camera_rig
+	player_combat.spawn_point = spawn_position()
+	player.add_child(player_combat)
 
 
 ## Where the player starts: above the terrain surface at the spawn column,
